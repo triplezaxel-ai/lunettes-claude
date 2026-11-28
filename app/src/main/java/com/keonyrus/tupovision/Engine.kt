@@ -59,6 +59,14 @@ val FALLBACK_MODELS: List<String> =
 const val DEFAULT_MONTHLY_BUDGET = 5
 const val DEFAULT_IDLE_SECONDS = 45
 
+/** Gemini Live models, newest first; the names Google lists for the developer API. */
+val LIVE_MODELS: List<String> =
+    listOf(
+        "gemini-3.1-flash-live-preview",
+        "gemini-2.5-flash-native-audio-preview-12-2025",
+        "gemini-3.8-live",
+    )
+
 enum class Phase(val label: String) {
   IDLE("Arrêté"),
   CONNECTING("Connexion"),
@@ -132,6 +140,8 @@ data class UiState(
     val partnerLanguage: String = "ko-KR",
     /** Also treat the music starting as a gesture while the phone is in use. */
     val triggerScreenOn: Boolean = false,
+    /** The Gemini Live model used in real-time mode. */
+    val liveModel: String = LIVE_MODELS.first(),
 )
 
 /**
@@ -234,6 +244,10 @@ object Engine {
           translateMode = prefs.getBoolean("translate_mode", false),
           partnerLanguage = prefs.getString("partner_language", "ko-KR") ?: "ko-KR",
           triggerScreenOn = prefs.getBoolean("trigger_screen_on", false),
+          liveModel =
+              (prefs.getString("live_model", null) ?: LIVE_MODELS.first()).let {
+                if (it in LIVE_MODELS) it else LIVE_MODELS.first()
+              },
           glassesMic = prefs.getBoolean("glasses_mic", true),
           photoMode = prefs.getBoolean("photo_mode", false),
           // The gesture opens the conversation: a wake word only made phrases disappear.
@@ -427,6 +441,11 @@ object Engine {
   fun setLiveMode(value: Boolean) {
     update { it.copy(liveMode = value) }
     prefs().edit().putBoolean("live_mode", value).apply()
+  }
+
+  fun setLiveModel(value: String) {
+    update { it.copy(liveModel = value) }
+    prefs().edit().putString("live_model", value).apply()
   }
 
   fun setBargeIn(value: Boolean) {
@@ -760,7 +779,7 @@ object Engine {
     AudioRouter.disable(app)
     sessionJobs.forEach { it.cancel() }
     sessionJobs.clear()
-    runCatching { camera?.stop() }
+    closeCamera()
     runCatching { session?.stop() }
     camera = null
     stream = null
@@ -839,6 +858,7 @@ object Engine {
     live?.stop()
     live = null
     liveAttempt = 0
+    closeCamera()
     // Free the hands-free link so music can play through the glasses while paused.
     AudioRouter.disable(app)
     log(reason)
@@ -1363,6 +1383,8 @@ object Engine {
       if (wantGlasses && !onGlasses) {
         log("Glasses audio unavailable over Bluetooth, using the phone")
       }
+      // Real-time mode watches continuously: the camera stays on for the whole conversation.
+      if (!openCamera()) log("Caméra indisponible, Gemini n'aura que le son")
       if (voiceActive) connectLive(key)
     }
   }
@@ -1373,6 +1395,7 @@ object Engine {
     val session =
         GeminiLive(
             apiKey = key,
+            model = _state.value.liveModel,
             instructions = liveInstructions(),
             resumeHandle = if (liveAttempt == 0) liveHandle else null,
             fullSetup = liveAttempt < 2,
@@ -1503,12 +1526,15 @@ object Engine {
   }
 
   private fun liveInstructions(): String =
-      "You are a voice assistant in smart glasses. You hear the user and see video from the " +
-          "camera of their glasses: it is what is in front of them right now. Talk naturally " +
-          "and briefly, like a person in conversation: one to three sentences unless asked " +
-          "for more. Always answer in the language the user speaks to you. Use the video when " +
-          "asked about what is visible, and do not describe it unasked. If what they ask " +
-          "about is not visible or not legible, say so. Respond only to speech addressed to you."
+      "Tu es un assistant vocal dans des lunettes connectées. Tu entends l'utilisateur et tu " +
+          "vois la vidéo de la caméra de ses lunettes : c'est ce qu'il a devant lui en ce " +
+          "moment. Parle naturellement et très brièvement, comme dans une conversation : une " +
+          "ou deux phrases, sauf si on te demande plus. Réponds en français, en le tutoyant, " +
+          "sauf s'il te parle une autre langue. Sers-toi de la vidéo quand il te demande ce " +
+          "qui est visible ou quand il fait une tâche, par exemple en cuisine : suis ce qu'il " +
+          "fait et dis-lui l'étape suivante au bon moment. Ne décris pas l'image sans qu'on te " +
+          "le demande. Si ce qu'il demande n'est pas visible ou lisible, dis-le. Ne réponds " +
+          "qu'aux paroles qui te sont adressées : s'il parle à quelqu'un d'autre, tais-toi."
 
   // ---- plumbing ----
 

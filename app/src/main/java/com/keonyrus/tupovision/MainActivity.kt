@@ -204,6 +204,7 @@ private fun Screen(
     DiagnosticSection(state)
     GlassesSection(state, onGrantPermissions, onInstallMetaAi, onRegister, onUnregister)
     ClaudeSection(state)
+    LiveSection(state)
     StandbySection(state, onNotificationAccess)
     SettingsSection(state)
     LogSection(state, onCopyLog, onShareLog)
@@ -432,6 +433,69 @@ private fun ClaudeSection(state: UiState) {
         label = "Budget mensuel en dollars (0 = sans limite)",
         onChange = { Engine.setMonthlyBudget(it) },
     )
+  }
+}
+
+@Composable
+private fun LiveSection(state: UiState) {
+  Section("Mode temps réel (Gemini Live)") {
+    Text(
+        "Conversation continue : Gemini t'entend et te parle en direct, regarde la vidéo de " +
+            "la caméra en permanence et se laisse couper la parole. Idéal pour guider une tâche, " +
+            "comme la cuisine. Remplace Claude tant qu'il est activé.",
+        style = MaterialTheme.typography.bodySmall,
+    )
+    if (state.geminiKeySet) {
+      SettingSwitch(
+          title = "Utiliser Gemini Live",
+          subtitle = "Désactivé : retour à Claude.",
+          checked = state.liveMode,
+          enabled = !state.running,
+          onChange = { Engine.setLiveMode(it) },
+      )
+      var expanded by remember { mutableStateOf(false) }
+      Box {
+        OutlinedButton(onClick = { expanded = true }, enabled = !state.running) {
+          Text("Modèle : ${state.liveModel}")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+          LIVE_MODELS.forEach { id ->
+            DropdownMenuItem(
+                text = { Text(id) },
+                onClick = {
+                  Engine.setLiveModel(id)
+                  expanded = false
+                },
+            )
+          }
+        }
+      }
+      Text(
+          "Si la connexion échoue, essaie le modèle suivant de la liste.",
+          style = MaterialTheme.typography.bodySmall,
+      )
+      TextButton(onClick = { Engine.clearGeminiKey() }) { Text("Supprimer la clé Gemini") }
+    } else {
+      var draft by remember { mutableStateOf("") }
+      OutlinedTextField(
+          value = draft,
+          onValueChange = { draft = it },
+          label = { Text("Clé Gemini (aistudio.google.com)") },
+          singleLine = true,
+          visualTransformation = PasswordVisualTransformation(),
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+          modifier = Modifier.fillMaxWidth(),
+      )
+      Button(
+          onClick = {
+            Engine.setGeminiKey(draft)
+            draft = ""
+          },
+          enabled = draft.isNotBlank(),
+      ) {
+        Text("Enregistrer la clé Gemini")
+      }
+    }
   }
 }
 

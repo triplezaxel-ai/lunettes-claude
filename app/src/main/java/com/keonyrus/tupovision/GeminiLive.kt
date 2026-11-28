@@ -34,6 +34,7 @@ import org.json.JSONObject
  */
 class GeminiLive(
     private val apiKey: String,
+    private val model: String,
     private val instructions: String,
     private val resumeHandle: String?,
     /** False sends only the fields every Live model accepts, as a fallback when setup is refused. */
@@ -185,7 +186,7 @@ class GeminiLive(
   private fun setupMessage(): String {
     val setup =
         JSONObject()
-            .put("model", "models/$MODEL")
+            .put("model", "models/$model")
             .put(
                 "generationConfig",
                 JSONObject().put("responseModalities", JSONArray().put("AUDIO")),
