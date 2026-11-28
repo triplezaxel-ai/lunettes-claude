@@ -470,8 +470,34 @@ private fun LiveSection(state: UiState) {
           }
         }
       }
+      var visionOpen by remember { mutableStateOf(false) }
+      val visions =
+          listOf(
+              0 to "Vision désactivée (son seulement)",
+              1 to "Vision continue (la plus gourmande)",
+              3 to "Une image toutes les 3 s",
+              7 to "Une image toutes les 7 s",
+              15 to "Une image toutes les 15 s",
+          )
+      Box {
+        OutlinedButton(onClick = { visionOpen = true }, enabled = !state.running) {
+          Text(visions.firstOrNull { it.first == state.liveVision }?.second ?: "Vision")
+        }
+        DropdownMenu(expanded = visionOpen, onDismissRequest = { visionOpen = false }) {
+          visions.forEach { (value, label) ->
+            DropdownMenuItem(
+                text = { Text(label) },
+                onClick = {
+                  Engine.setLiveVision(value)
+                  visionOpen = false
+                },
+            )
+          }
+        }
+      }
       Text(
-          "Si la connexion échoue, essaie le modèle suivant de la liste.",
+          "Entre deux images, la caméra est éteinte. Fin de conversation : « merci mon pote », " +
+              "ou trois minutes sans parler. Si la connexion échoue, essaie le modèle suivant.",
           style = MaterialTheme.typography.bodySmall,
       )
       TextButton(onClick = { Engine.clearGeminiKey() }) { Text("Supprimer la clé Gemini") }

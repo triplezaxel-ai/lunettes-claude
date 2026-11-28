@@ -142,6 +142,8 @@ data class UiState(
     val triggerScreenOn: Boolean = false,
     /** The Gemini Live model used in real-time mode. */
     val liveModel: String = LIVE_MODELS.first(),
+    /** Real-time vision: 0 = camera off, 1 = continuous, otherwise one picture every N seconds. */
+    val liveVision: Int = 7,
 )
 
 /**
@@ -209,6 +211,9 @@ object Engine {
   private var liveAttempt = 0
   private var liveDrops = 0
   private var liveTurnDone = true
+  private var visionJob: Job? = null
+  private var watchdogJob: Job? = null
+  private var refusals = 0
 
   // ---- setup ----
 
@@ -244,6 +249,7 @@ object Engine {
           translateMode = prefs.getBoolean("translate_mode", false),
           partnerLanguage = prefs.getString("partner_language", "ko-KR") ?: "ko-KR",
           triggerScreenOn = prefs.getBoolean("trigger_screen_on", false),
+          liveVision = prefs.getInt("live_vision", 7),
           liveModel =
               (prefs.getString("live_model", null) ?: LIVE_MODELS.first()).let {
                 if (it in LIVE_MODELS) it else LIVE_MODELS.first()
@@ -441,6 +447,11 @@ object Engine {
   fun setLiveMode(value: Boolean) {
     update { it.copy(liveMode = value) }
     prefs().edit().putBoolean("live_mode", value).apply()
+  }
+
+  fun setLiveVision(value: Int) {
+    update { it.copy(liveVision = value) }
+    prefs().edit().putInt("live_vision", value).apply()
   }
 
   fun setLiveModel(value: String) {
@@ -858,6 +869,8 @@ object Engine {
     live?.stop()
     live = null
     liveAttempt = 0
+    visionJob?.cancel()
+    watchdogJob?.cancel()
     closeCamera()
     // Free the hands-free link so music can play through the glasses while paused.
     AudioRouter.disable(app)
@@ -1370,6 +1383,53 @@ object Engine {
 
   // ---- conversation: live voice ----
 
+  /** Camera in real-time mode: off, continuous, or switched on briefly every few seconds. */
+  private fun startLiveVision() {
+    visionJob?.cancel()
+    val every = _state.value.liveVision
+    when {
+      every <= 0 -> log("Vision désactivée : Gemini n'a que le son")
+      every == 1 ->
+          visionJob =
+              scope.launch { if (!openCamera()) log("Caméra indisponible, Gemini n'aura que le son") }
+      else ->
+          visionJob =
+              scope.launch {
+                log("Vision : une image toutes les $every s")
+                while (voiceActive) {
+                  // Long enough for one or two fresh frames to go up, then the camera rests.
+                  if (openCamera()) {
+                    delay(1500)
+                    closeCamera()
+                  }
+                  delay(every * 1000L)
+                }
+              }
+    }
+  }
+
+  /**
+   * Real-time mode has no recognizer to time out, so this ends a conversation left open: after
+   * three minutes without the user speaking (cooking needs quiet stretches), the microphone goes.
+   */
+  private fun startLiveWatchdog() {
+    watchdogJob?.cancel()
+    lastActivityAt = SystemClock.elapsedRealtime()
+    watchdogJob =
+        scope.launch {
+          while (voiceActive) {
+            delay(5000)
+            val limit = maxOf(_state.value.idleSeconds, 180) * 1000L
+            if (SystemClock.elapsedRealtime() - lastActivityAt > limit) {
+              log("Pas de parole depuis ${limit / 1000} s : arrêt automatique")
+              MediaWatch.beep(starting = false)
+              stop()
+              break
+            }
+          }
+        }
+  }
+
   private fun startLive() {
     scope.launch {
       val key = SecureStore.get(app, GEMINI_KEY)
@@ -1383,8 +1443,8 @@ object Engine {
       if (wantGlasses && !onGlasses) {
         log("Glasses audio unavailable over Bluetooth, using the phone")
       }
-      // Real-time mode watches continuously: the camera stays on for the whole conversation.
-      if (!openCamera()) log("Caméra indisponible, Gemini n'aura que le son")
+      startLiveVision()
+      startLiveWatchdog()
       if (voiceActive) connectLive(key)
     }
   }
@@ -1422,17 +1482,24 @@ object Engine {
 
     override fun onReady() = onMain {
       liveDrops = 0
+      refusals = 0
       liveTurnDone = true
       log(if (liveAttempt < 2) "Gemini Live connected" else "Gemini Live connected, basic setup")
       update { it.copy(phase = Phase.LISTENING, error = null) }
     }
 
     override fun onUserText(delta: String) = onMain {
+      lastActivityAt = SystemClock.elapsedRealtime()
       if (liveTurnDone) {
         liveTurnDone = false
         update { it.copy(question = delta, answer = "") }
       } else {
         update { it.copy(question = it.question + delta) }
+      }
+      if (fold(_state.value.question).contains("merci mon pote")) {
+        log("Phrase de clôture entendue : fin de la conversation")
+        MediaWatch.beep(starting = false)
+        stop()
       }
     }
 
@@ -1443,6 +1510,7 @@ object Engine {
       } else {
         update { it.copy(answer = it.answer + delta) }
       }
+      checkRefusalLoop(_state.value.answer)
     }
 
     override fun onModelSpeaking(speaking: Boolean) = onMain {
@@ -1523,6 +1591,29 @@ object Engine {
     override fun onLog(message: String) {
       log(message)
     }
+  }
+
+  /**
+   * Gemini Live sometimes gets stuck repeating a canned refusal ("I'm just a language model…").
+   * Twice in a row means the session state is spoiled: start a fresh one, without resuming it.
+   */
+  private var lastRefusalText = ""
+
+  private fun checkRefusalLoop(answer: String) {
+    val text = fold(answer)
+    val refusal =
+        text.contains("language model") || text.contains("modele de langage") ||
+            text.contains("can't help with that") || text.contains("cannot help with that")
+    if (!refusal || answer == lastRefusalText) return
+    lastRefusalText = answer
+    refusals += 1
+    if (refusals < 2) return
+    refusals = 0
+    val key = SecureStore.get(app, GEMINI_KEY) ?: return
+    log("Gemini répète un refus sans raison : nouvelle session à zéro")
+    liveHandle = null
+    liveAttempt = 0
+    connectLive(key)
   }
 
   private fun liveInstructions(): String =
