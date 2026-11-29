@@ -41,7 +41,7 @@ object Frames {
       width = 0
       height = 0
     }
-    count = 0
+    // The count keeps growing across camera restarts, so "a new frame" never looks like an old one.
     info = "no frames yet"
   }
 

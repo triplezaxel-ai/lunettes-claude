@@ -95,6 +95,10 @@ class GeminiLive(
   @Volatile private var closedReported = false
 
   private val voiceQueue = LinkedBlockingQueue<ByteArray>()
+
+  /** Pictures actually sent to the model, read by the app to know whether Gemini can see. */
+  @Volatile var framesSent = 0
+    private set
   @Volatile private var track: AudioTrack? = null
   @Volatile private var speaking = false
   // Bumped on every interruption so the player drops the chunk it is in the middle of.
@@ -412,6 +416,7 @@ class GeminiLive(
       }
       lastFrame = current
       socket?.send(head + Base64.encodeToString(jpeg, Base64.NO_WRAP) + "\"}}}")
+      framesSent += 1
       if (sent % PREVIEW_EVERY == 0) events.onFrameSent(jpeg)
       sent += 1
     }

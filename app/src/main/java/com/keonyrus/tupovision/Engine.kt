@@ -1397,10 +1397,18 @@ object Engine {
               scope.launch {
                 log("Vision : une image toutes les $every s")
                 while (voiceActive) {
-                  // Long enough for one or two fresh frames to go up, then the camera rests.
+                  // The camera stays on until a picture has really reached Gemini, then rests.
                   if (openCamera()) {
-                    delay(1500)
+                    val before = live?.framesSent ?: 0
+                    val reached =
+                        withTimeoutOrNull(6000) {
+                          while ((live?.framesSent ?: 0) <= before) delay(200)
+                          true
+                        } ?: false
+                    if (!reached) log("Vision : aucune image n'a pu être transmise à Gemini")
                     closeCamera()
+                  } else {
+                    log("Vision : la caméra ne s'est pas allumée")
                   }
                   delay(every * 1000L)
                 }
@@ -1532,6 +1540,7 @@ object Engine {
     }
 
     override fun onFrameSent(jpeg: ByteArray) {
+      onMain { log("Image transmise à Gemini (${owner?.framesSent ?: 0} au total)") }
       val preview = Frames.preview(jpeg)
       onMain { update { it.copy(frame = preview, frameInfo = Frames.info) } }
     }
@@ -1625,7 +1634,11 @@ object Engine {
           "qui est visible ou quand il fait une tâche, par exemple en cuisine : suis ce qu'il " +
           "fait et dis-lui l'étape suivante au bon moment. Ne décris pas l'image sans qu'on te " +
           "le demande. Si ce qu'il demande n'est pas visible ou lisible, dis-le. Ne réponds " +
-          "qu'aux paroles qui te sont adressées : s'il parle à quelqu'un d'autre, tais-toi."
+          "qu'aux paroles qui te sont adressées : s'il parle à quelqu'un d'autre, tais-toi. " +
+          "Important : les images n'arrivent que de temps en temps, parfois pas du tout. Ne " +
+          "décris jamais quelque chose que tu n'as pas réellement reçu en image : si tu n'as " +
+          "pas d'image récente, dis simplement que tu ne vois rien pour l'instant. N'invente " +
+          "jamais d'objets ni de détails."
 
   // ---- plumbing ----
 
